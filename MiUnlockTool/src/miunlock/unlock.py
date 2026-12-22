@@ -1,4 +1,4 @@
-from miunlock.utils import _send
+from migate.secure import send
 from miunlock.commands import get_device_token, get_product
 from miunlock.system import console, GREEN, ORANGE, RED, WHITE
 import random
@@ -8,21 +8,36 @@ import subprocess
 import time
 from pathlib import Path
 
+SID = "miui_unlocktool_client"
+KEY = b"2tBeoEyJTunmWUGq7bQH2Abn0k2NhhurOaqBfyxCuLVgn4AVj7swcawe53uDUno"
+IV = b"0102030405060708"
+UA = "XiaomiPCSuite"
+
+
+def _call(path, params, domain, service, encrypt=True):
+    return send(path, {**params, "sid": SID}, domain, service["servicedata"]["ssecurity"], service["cookies"], KEY, UA, IV, encrypt)
+
+
+def _get_nonce(domain, service):
+    r = "".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=16))
+    resp = _call("/api/v2/nonce", {"r": r}, domain, service)
+    if "error" in resp:
+        console.print(f"\n[{RED}]{resp['error']}[/]\n")
+        return None
+    if resp["code"] != 0:
+        console.print(f"\n[{RED}]{resp}[/]\n")
+        return None
+    return resp["nonce"]
+
+
 def unlock_device(domain, service, fastboot_cmd):
 
     cookies = service["cookies"]
-    ssecurity = service['servicedata']["ssecurity"]
-    deviceId = service['servicedata']["deviceId"]
+    deviceId = service["servicedata"]["deviceId"]
 
-    r = "".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=16))
-    nonce_resp = _send("/api/v2/nonce", {"r": r}, domain, ssecurity, cookies)
-    if "error" in nonce_resp:
-        console.print(f"\n[{RED}]{nonce_resp['error']}[/]\n")
+    nonce = _get_nonce(domain, service)
+    if not nonce:
         return
-    if nonce_resp["code"] != 0:
-        console.print(f"\n[{RED}]{nonce_resp}[/]\n")
-        return
-    nonce = nonce_resp["nonce"]
 
     console.print(f"\n[{GREEN}][[/] [{ORANGE}]Ensure your Xiaomi device is in fastboot mode[/] [{GREEN}]] < [/]\n")
 
@@ -33,7 +48,7 @@ def unlock_device(domain, service, fastboot_cmd):
 
     console.print(f"\n[{GREEN}]Device Codename: {product}[/]\n")
 
-    clear = _send("/api/v2/unlock/device/clear", {"appId": "1", "data": {"product": product}, "nonce": nonce}, domain, ssecurity, cookies)
+    clear = _call("/api/v2/unlock/device/clear", {"appId": "1", "data": {"product": product}, "nonce": nonce}, domain, service)
     if "error" in clear:
         console.print(f"\n[{RED}]{clear['error']}[/]\n")
         return
@@ -69,17 +84,11 @@ def unlock_device(domain, service, fastboot_cmd):
     # /api/v2/nonce is single-use: the `clear` call above already consumed the
     # nonce we fetched, so reusing it here makes the server answer
     # 10005 "Invalid nonce param". Request a fresh one before unlocking.
-    r = "".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=16))
-    nonce_resp = _send("/api/v2/nonce", {"r": r}, domain, ssecurity, cookies)
-    if "error" in nonce_resp:
-        console.print(f"\n[{RED}]{nonce_resp['error']}[/]\n")
+    nonce = _get_nonce(domain, service)
+    if not nonce:
         return
-    if nonce_resp["code"] != 0:
-        console.print(f"\n[{RED}]{nonce_resp}[/]\n")
-        return
-    nonce = nonce_resp["nonce"]
 
-    unlock_result = _send("/api/v3/ahaUnlock", {"appId": "1", "data": data, "nonce": nonce}, domain, ssecurity, cookies)
+    unlock_result = _call("/api/v3/ahaUnlock", {"appId": "1", "data": data, "nonce": nonce}, domain, service)
     if "error" in unlock_result:
         console.print(f"\n[{RED}]{unlock_result['error']}[/]\n")
         return
@@ -90,8 +99,7 @@ def unlock_device(domain, service, fastboot_cmd):
             console.print(f"\n[{ORANGE}]{unlock_result}[/]\n")
         return
 
-    encryptData = unlock_result["encryptData"]
-    ed = io.BytesIO(bytes.fromhex(encryptData))
+    ed = io.BytesIO(bytes.fromhex(unlock_result["encryptData"]))
     filename = Path.home() / f"{int(time.time())}encryptData"
     with open(filename, "wb") as edfile:
         edfile.write(ed.getvalue())

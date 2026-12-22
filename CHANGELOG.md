@@ -243,3 +243,7 @@ fixes, improvements, and additions:
 ### Version 1.7.5:
 
 - Fix #221: error 10005 `Invalid nonce param`
+
+### Version 1.7.6:
+
+- improvements
